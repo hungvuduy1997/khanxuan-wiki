@@ -2,17 +2,17 @@
 // 1. CLASS STYLES (Edit colors, dash patterns, and sizes here)
 // ============================================================================
 const CLASS_STYLES = {
-  spiritual:   { color: "#6eacc5", fillColor: "#30c0d9", weight: 2, radius: 7 },
-  cultural:    { color: "#2b6cb0", fillColor: "#2b6cb0", weight: 2, radius: 6 },
+  spiritual:   { color: "#6eacc5", fillColor: "#30c0d9", weight: 2, radius: 10 },
+  cultural:    { color: "#2b6cb0", fillColor: "#2b6cb0", weight: 2, radius: 10 },
   route:       { color: "#d97706", weight: 3, dashArray: "6, 4" },
-  tree:        { color: "#649b56", fillColor: "#93a76e", weight: 2, radius: 5 },
+  tree:        { color: "#649b56", fillColor: "#93a76e", weight: 2, radius: 8 },
   mount:       { color: "#c5a35a", fillColor: "#ce8a4b", weight: 2, radius: 10 },
   thaptamtrai: { fillColor: "#e6ee9c", weight: 2, fillOpacity: 0.3 },
   vungdatgoilakhanxuan: { fillColor: "#ce93d8", weight: 2, fillOpacity: 0.3 },
   huyenthienhacde: { fillColor: "#0097a7", weight: 2, fillOpacity: 0.3 },
-  governmental:{ color: "#82afaf", fillColor: "#82afaf", weight: 2, radius: 4 },
+  governmental:{ color: "#82afaf", fillColor: "#82afaf", weight: 2, radius: 10 },
   other:       { color: "#555555", fillColor: "#555555", weight: 2, fillOpacity: 0.15 },
-  default:     { color: "#666666", fillColor: "#666666", weight: 2, radius: 4, fillOpacity: 0.15 }
+  default:     { color: "#666666", fillColor: "#666666", weight: 2, radius: 6, fillOpacity: 0.15 }
 };
 
 // Set to true if your QGIS/GDAL tiles use inverted TMS Y-indexing
@@ -458,7 +458,7 @@ function openStory(identifier) {
       container.querySelectorAll(".story-step").forEach((el) => storyObserver.observe(el));
     },
     error: () => {
-      container.innerHTML = `<p>Could not load <code>stories/${identifier}.csv</code>.</p>`;
+      container.innerHTML = `<p>Phần này mình chưa kịp làm rồi, quay lại sau ha!</p>`;
     }
   });
 }
