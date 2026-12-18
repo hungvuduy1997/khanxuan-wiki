@@ -1,0 +1,5 @@
+﻿row_order, essay, lat, lng, zoom, georef_xyz, georef_label, image, image_credit, related_ids
+1,<h1>Thành lập vườn thí nghiệm thực vật </h1>,,,,,,,,
+2,"Từ năm 1886, toàn quyền Paul Bert đã đưa ra kế hoạch xây dựng khu thí nghiệm thực vật để phát triển các ngành nông lâm nghiệp tại Bắc Kỳ. Vị trí được đề xuất ở phía Nam đường Parreau (đường Hoàng Hoa Thám hiện tại) vì là khu vực ít dân cư và nhiều công điền nên tránh việc xung đột với nhiều chủ sở hữu và hạn chế giá thành đền bù.",,,,georef/1884-5/{z}/{x}/{y}.png,,,,LangKhanXuan
+3,"Năm 1889, vườn thí nghiệm thực vật được hình thành ở phía Nam Núi Sưa. Tới năm 1892, diện tích vườn mở rộng, bao gồm toàn bộ đất làng Khán Xuân, một phần đất của làng Ngọc Hà và Thanh Bảo. Cư dân tại khu vực phải di dời tới vị trí cổng Sơn Tây cách ngôi làng cũ gần 1km.",,,,georef/1890/{z}/{x}/{y}.png,,,,DinhNgocHa
+4,"Từ năm 1896, vườn chính thức được gọi là vườn Bách Thảo.",,,,georef/1893/{z}/{x}/{y}.png,,,,

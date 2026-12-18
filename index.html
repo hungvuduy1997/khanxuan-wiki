@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive Story Map</title>
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Map Container -->
+  <div id="map"></div>
+
+  <!-- Swipe Comparison Handles (supports 2 or 3 georef layers) -->
+  <div id="compare-slider" class="hidden">
+    <div id="compare-line-1" class="compare-line"></div>
+    <div id="compare-handle-1" class="compare-handle" data-handle="0" aria-label="Drag first divider">&#8596;</div>
+
+    <div id="compare-line-2" class="compare-line hidden"></div>
+    <div id="compare-handle-2" class="compare-handle hidden" data-handle="1" aria-label="Drag second divider">&#8596;</div>
+
+    <span id="compare-label-1" class="compare-label"></span>
+    <span id="compare-label-2" class="compare-label"></span>
+    <span id="compare-label-3" class="compare-label hidden"></span>
+  </div>
+
+  <!-- Top Controls -->
+  <div id="top-controls">
+    <button id="theme-toggle" class="ui-btn" title="Toggle light/dark basemap">Dark Mode</button>
+    <button id="filter-toggle" class="ui-btn" title="Toggle filters">Filters</button>
+  </div>
+
+  <!-- Floating Filter Panel -->
+  <aside id="filter-panel" class="hidden">
+    <div class="panel-header">
+      <strong>Layers &amp; Features</strong>
+      <button id="filter-close" class="icon-btn">&times;</button>
+    </div>
+
+    <div class="filter-section">
+      <div class="filter-title">Geometry Layers</div>
+      <label><input type="checkbox" data-layer-toggle="points" checked /> Points</label>
+      <label><input type="checkbox" data-layer-toggle="lines" checked /> Lines</label>
+      <label><input type="checkbox" data-layer-toggle="polygons" checked /> Polygons</label>
+    </div>
+
+    <div class="filter-section">
+      <div class="filter-title">Classes</div>
+      <div id="class-filters"></div>
+    </div>
+
+    <div class="filter-section">
+      <div class="filter-title">Individual Features</div>
+      <div id="feature-filters"></div>
+    </div>
+  </aside>
+
+  <!-- Story Drawer (Left sidebar on desktop/tablet, bottom drawer on mobile) -->
+  <section id="story-drawer" class="hidden">
+    <div class="drawer-header">
+      <div>
+        <h2 id="story-title">Select a point</h2>
+        <p id="story-summary" class="story-summary"></p>
+      </div>
+      <button id="story-close" class="icon-btn" title="Close story">&times;</button>
+    </div>
+    <div id="story-content" class="drawer-scroll"></div>
+  </section>
+
+  <!-- Leaflet & PapaParse JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
