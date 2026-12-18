@@ -21,6 +21,7 @@
 { "type": "Feature", "properties": { "name": "Khán Sơn", "important": false, "identifier": "KhanSon1" }, "geometry": { "type": "Point", "coordinates": [ 105.829713, 21.0378185, 0.0 ] } },
 { "type": "Feature", "properties": { "name": "Chợ đêm Khán Xuân", "important": false, "identifier": "ChoDemKhanXuan" }, "geometry": { "type": "Point", "coordinates": [ 105.835233, 21.0400966, 0.0 ] } },
 { "type": "Feature", "properties": { "name": "Khán Sơn", "important": false, "identifier": "KhanSon2" }, "geometry": { "type": "Point", "coordinates": [ 105.8371819, 21.0392114, 0.0 ] } },
-{ "type": "Feature", "properties": { "name": "Làng Khán Xuân", "important": false, "identifier": "LangKhanXuan" }, "geometry": { "type": "Point", "coordinates": [ 105.8337891, 21.0402643, 0.0 ] } }
+{ "type": "Feature", "properties": { "name": "Làng Khán Xuân", "important": false, "identifier": "LangKhanXuan" }, "geometry": { "type": "Point", "coordinates": [ 105.8337891, 21.0402643, 0.0 ] } },
+{ "type": "Feature", "properties": { "name": "Phủ Chủ Tịch", "important": false, "identifier": "PhuChuTich" }, "geometry": { "type": "Point", "coordinates": [ 105.834439168252672, 21.039302882881888, 0.0 ] } }
 ]
 }
