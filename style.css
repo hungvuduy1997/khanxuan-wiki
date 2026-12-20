@@ -154,6 +154,28 @@ html, body {
   flex-direction: column;
 }
 
+#story-drawer,
+#story-content,
+.story-step {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.story-step .story-figure {
+  width: 100%;
+  max-width: 100%;
+  margin: 12px 0;
+  box-sizing: border-box;
+}
+
+.story-step .story-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
 .drawer-header {
   display: flex;
   justify-content: space-between;
@@ -183,16 +205,22 @@ html, body {
 .story-step {
   max-width: 720px;
   margin: 0 auto 24px;
-  padding: 14px 16px;
-  border-left: 3px solid var(--border);
+  padding: 12px 0;
   border-radius: 4px;
   opacity: 0.55;
   transition: opacity 0.25s ease, border-color 0.25s ease, background 0.25s ease;
 }
 
+.story-step img,
+.story-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
 .story-step.active {
   opacity: 1;
-  border-left-color: var(--accent);
   background: rgba(128, 128, 128, 0.06);
 }
 
@@ -209,14 +237,16 @@ html, body {
 }
 
 .story-figure {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
+  width: 100%;
 }
 
 .story-figure img {
-  max-width: 100%;
-  max-height: 240px;
-  border-radius: 6px;
   display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
 }
 
 .story-figure figcaption {
@@ -296,4 +326,48 @@ html, body {
   #filter-panel {
     width: calc(100vw - 28px);
   }
+}
+
+.story-next-links {
+  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.story-next-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.story-next-link {
+  align-self: flex-start;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.story-next-link:hover {
+  border-color: var(--accent);
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.story-next-links {
+  max-width: 720px;
+  margin: 24px auto 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }

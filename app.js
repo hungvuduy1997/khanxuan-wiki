@@ -2,22 +2,37 @@
 // 1. CLASS STYLES (Edit colors, dash patterns, and sizes here)
 // ============================================================================
 const CLASS_STYLES = {
-  spiritual:   { color: "#6eacc5", fillColor: "#30c0d9", weight: 2, radius: 10 },
-  cultural:    { color: "#2b6cb0", fillColor: "#2b6cb0", weight: 2, radius: 10 },
-  route:       { color: "#d97706", weight: 3, dashArray: "6, 4" },
-  tree:        { color: "#649b56", fillColor: "#93a76e", weight: 2, radius: 8 },
-  mount:       { color: "#c5a35a", fillColor: "#ce8a4b", weight: 2, radius: 10 },
+  significant:   { color: "#666666", fillColor: "#444444", weight: 2, radius: 10 },
   thaptamtrai: { fillColor: "#e6ee9c", weight: 2, fillOpacity: 0.3 },
   vungdatgoilakhanxuan: { fillColor: "#ce93d8", weight: 2, fillOpacity: 0.3 },
   huyenthienhacde: { fillColor: "#0097a7", weight: 2, fillOpacity: 0.3 },
-  governmental:{ color: "#82afaf", fillColor: "#82afaf", weight: 2, radius: 10 },
-  other:       { color: "#555555", fillColor: "#555555", weight: 2, fillOpacity: 0.15 },
-  default:     { color: "#666666", fillColor: "#666666", weight: 2, radius: 6, fillOpacity: 0.15 }
+  other:       { color: "#555555", fillColor: "#555555", weight: 2, fillOpacity: 1 },
+  default:     { color: "#666666", fillColor: "#666666", weight: 2, radius: 8, fillOpacity: 1 },
+
+  // Custom styles for master.csv link_regular and link_strong connectors
+  link_regular: {
+    color: "#666666",
+    darkColor: "#b0b0b0",
+    weight: 1.5,
+    opacity: 0.5,
+    dashArray: "4, 4",
+    activeOpacity: 0.85
+  },
+  link_strong: {
+    color: "hsl(120, 30%, 40%)",
+    darkColor: "hsl(120, 30%, 80%)",
+    weight: 2.5,
+    opacity: 0.8,
+    dashArray: null,
+    activeOpacity: 0.95
+  }
 };
 
 // Set to true if your QGIS/GDAL tiles use inverted TMS Y-indexing
 const GEOREF_TMS = false;
 const GEOREF_MAX_NATIVE_ZOOM = 20;
+const STORY_TOP_THRESHOLD_PX = 28;
+const STORY_BOTTOM_SPACER_PX = Math.max(400, Math.round(window.innerHeight * 0.75));
 
 // ============================================================================
 // 2. INITIALIZE MAP & BASEMAPS (Carto Positron / Dark Matter - No Labels)
@@ -52,7 +67,7 @@ const basemaps = {
 let currentTheme = "light";
 basemaps.light.addTo(map);
 
-// Custom pane so georeferenced tiles sit cleanly above basemap & below vector features
+// Custom panes so georeferenced tiles & vector layers keep a strict draw order
 map.createPane("georefPane").style.zIndex = 250;
 map.createPane("polygonsPane").style.zIndex = 410;
 map.createPane("linesPane").style.zIndex = 420;
@@ -63,8 +78,9 @@ map.createPane("pointsPane").style.zIndex = 430;
 // 3. STATE
 // ============================================================================
 let relatedLinesGroup = L.layerGroup().addTo(map);
-const relatedGraph = {};         // identifier -> Set of related identifiers
+const relatedGraph = {};         // identifier -> Map(targetId -> "link_strong" | "link_regular")
 let activeStoryId = null;
+let activeStepIndex = -1;
 const masterIndex = {};          // identifier -> row from master.csv
 const featureLayers = { points: [], lines: [], polygons: [] };
 const layerGroups = {
@@ -75,15 +91,111 @@ const layerGroups = {
 const activeClasses = new Set();
 const hiddenFeatures = new Set();
 let highlightedIds = new Set();
+let activeFeatureOverrides = {};
 
 let georefLayer = null;
 let georefBadgeEl = null;
-let storyObserver = null;
 let storyScrollContainer = null;
 let storyScrollHandler = null;
+let storyScrollRaf = null;
+let isSyncingFromUrl = false;
 
 // ============================================================================
-// 4. LOAD DATA (master.csv + story CSV graph + GeoJSON files)
+// 4. URL HASH & ADDRESS BAR ROUTING
+//    Supports:
+//      #<identifier>          (e.g. #KhuThiNghiemThucVat)
+//      #<identifier>/<step>   (e.g. #KhuThiNghiemThucVat/2)
+//      <path>/<identifier>/#2 (GitHub Pages style with SPA 404 fallback)
+//      ?point=<identifier>#<step>
+// ============================================================================
+function getBasePath() {
+  const parts = window.location.pathname.split("/").filter(Boolean);
+  if (!parts.length) return "/";
+
+  const last = parts[parts.length - 1];
+  // Keep index.html or repo root; strip trailing identifier segment if present
+  if (last.includes(".") || !masterIndex[last]) {
+    return window.location.pathname.endsWith("/")
+      ? window.location.pathname
+      : window.location.pathname + "/";
+  }
+
+  parts.pop();
+  return "/" + (parts.length ? parts.join("/") + "/" : "");
+}
+
+function parseRouteFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const hashRaw = decodeURIComponent((window.location.hash || "").replace(/^#/, "")).trim();
+  const pathParts = window.location.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((p) => decodeURIComponent(p));
+
+  let id = null;
+  let stepNumber = 1;
+
+  // 1) ?point=KhuThiNghiemThucVat#2
+  if (params.get("point")) {
+    id = params.get("point").trim();
+    const hNum = parseInt(hashRaw, 10);
+    if (!Number.isNaN(hNum) && hNum >= 1) stepNumber = hNum;
+    return { id, stepNumber };
+  }
+
+  // 2) #KhuThiNghiemThucVat/2  OR  #KhuThiNghiemThucVat
+  if (hashRaw && !/^\d+$/.test(hashRaw)) {
+    const [hashId, hashStep] = hashRaw.split("/");
+    if (hashId) id = hashId.trim();
+    const hNum = parseInt(hashStep, 10);
+    if (!Number.isNaN(hNum) && hNum >= 1) stepNumber = hNum;
+    return { id, stepNumber };
+  }
+
+  // 3) /repo/KhuThiNghiemThucVat/#2  OR  /repo/KhuThiNghiemThucVat
+  if (pathParts.length) {
+    const lastSegment = pathParts[pathParts.length - 1];
+    if (masterIndex[lastSegment]) {
+      id = lastSegment;
+      const hNum = parseInt(hashRaw, 10);
+      if (!Number.isNaN(hNum) && hNum >= 1) stepNumber = hNum;
+      return { id, stepNumber };
+    }
+  }
+
+  return { id: null, stepNumber: 1 };
+}
+
+function updateAddressBar(identifier, stepNumber = 1, replace = false) {
+  if (isSyncingFromUrl) return;
+
+  if (!identifier) {
+    const cleanUrl = window.location.pathname + window.location.search;
+    if (replace) window.history.replaceState(null, "", cleanUrl);
+    else window.history.pushState(null, "", cleanUrl);
+    return;
+  }
+
+  const safeStep = Math.max(1, Number(stepNumber) || 1);
+  // Keep hash format universally compatible with GitHub Pages without 404s
+  const nextHash = `#${encodeURIComponent(identifier)}/${safeStep}`;
+  if (window.location.hash !== nextHash) {
+    if (replace) window.history.replaceState(null, "", nextHash);
+    else window.history.pushState(null, "", nextHash);
+  }
+}
+
+async function applyRouteFromUrl() {
+  const { id, stepNumber } = parseRouteFromUrl();
+  if (!id || !masterIndex[id]) return;
+
+  isSyncingFromUrl = true;
+  openStory(id, stepNumber);
+  isSyncingFromUrl = false;
+}
+
+// ============================================================================
+// 5. LOAD DATA (master.csv + link_regular/link_strong graph + GeoJSON files)
 // ============================================================================
 async function init() {
   await loadMasterCSV();
@@ -97,6 +209,12 @@ async function init() {
   renderRelatedLines();
   buildFilterUI();
   setupUIEvents();
+
+  // Open deep-linked feature & paragraph if present in URL
+  applyRouteFromUrl();
+
+  window.addEventListener("hashchange", applyRouteFromUrl);
+  window.addEventListener("popstate", applyRouteFromUrl);
 }
 
 function loadMasterCSV() {
@@ -106,7 +224,12 @@ function loadMasterCSV() {
       header: true,
       skipEmptyLines: true,
       complete: (results) => {
-        results.data.forEach((row) => {
+        results.data.forEach((rawRow) => {
+          const row = {};
+          Object.keys(rawRow).forEach((key) => {
+            row[key.trim()] = typeof rawRow[key] === "string" ? rawRow[key].trim() : rawRow[key];
+          });
+
           const id = (row.identifier || "").trim();
           if (!id) return;
           masterIndex[id] = {
@@ -114,7 +237,9 @@ function loadMasterCSV() {
             identifier: id,
             title: (row.title || "").trim(),
             important: String(row.important).toLowerCase() === "true",
-            class: (row.class || "default").trim()
+            class: (row.class || "default").trim(),
+            link_regular: (row.link_regular || "").trim(),
+            link_strong: (row.link_strong || "").trim()
           };
           activeClasses.add(masterIndex[id].class);
         });
@@ -125,12 +250,51 @@ function loadMasterCSV() {
   });
 }
 
-function addGraphEdge(fromId, toId) {
+function addGraphEdge(fromId, toId, strength = "link_regular") {
   const a = (fromId || "").trim();
   const b = (toId || "").trim();
   if (!a || !b || a === b) return;
-  if (!relatedGraph[a]) relatedGraph[a] = new Set();
-  relatedGraph[a].add(b);
+
+  if (!relatedGraph[a]) relatedGraph[a] = new Map();
+  const prev = relatedGraph[a].get(b);
+  // Upgrade to link_strong if either side marks it strong
+  if (prev === "link_strong") return;
+  relatedGraph[a].set(b, strength);
+}
+
+function parseIdList(value) {
+  return (value || "")
+    .split(/[;,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function getStrongLinksForStory(identifier) {
+  const meta = masterIndex[identifier];
+  if (!meta) return [];
+  return parseIdList(meta.link_strong).filter((id) => id !== identifier);
+}
+
+function parseFeatureStyles(value) {
+  const map = {};
+  (value || "")
+    .split(";")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .forEach((entry) => {
+      const [rawId, rawFill, rawOpacity, rawStroke] = entry.split(":").map((s) => (s || "").trim());
+      if (!rawId) return;
+
+      const parsedOpacity = Number(rawOpacity);
+      const hasOpacity = rawOpacity !== "" && !Number.isNaN(parsedOpacity);
+
+      map[rawId] = {
+        fillColor: rawFill || undefined,
+        color: rawStroke || rawFill || undefined,
+        fillOpacity: hasOpacity ? Math.min(1, Math.max(0, parsedOpacity)) : undefined
+      };
+    });
+  return map;
 }
 
 function loadStoryCSV(identifier) {
@@ -157,21 +321,32 @@ function loadStoryCSV(identifier) {
 async function buildRelatedGraph() {
   Object.keys(relatedGraph).forEach((k) => delete relatedGraph[k]);
 
+  // 1) Edges declared in master.csv (link_regular & link_strong)
+  Object.values(masterIndex).forEach((meta) => {
+    const sourceId = meta.identifier;
+
+    parseIdList(meta.link_regular).forEach((targetId) => {
+      addGraphEdge(sourceId, targetId, "link_regular");
+      addGraphEdge(targetId, sourceId, "link_regular");
+    });
+
+    parseIdList(meta.link_strong).forEach((targetId) => {
+      addGraphEdge(sourceId, targetId, "link_strong");
+      addGraphEdge(targetId, sourceId, "link_strong");
+    });
+  });
+
+  // 2) Edges declared inside individual story CSVs (related_ids -> link_regular unless already strong)
   const ids = Object.keys(masterIndex);
   const allStoryRows = await Promise.all(ids.map((id) => loadStoryCSV(id)));
 
   ids.forEach((sourceId, idx) => {
     const rows = allStoryRows[idx] || [];
     rows.forEach((row) => {
-      const rawRelated = row.related_ids || row.related || "";
-      rawRelated
-        .split(";")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .forEach((targetId) => {
-          addGraphEdge(sourceId, targetId);
-          addGraphEdge(targetId, sourceId); // undirected view for initial overview & click filtering
-        });
+      parseIdList(row.related_ids || row.related || "").forEach((targetId) => {
+        addGraphEdge(sourceId, targetId, "link_regular");
+        addGraphEdge(targetId, sourceId, "link_regular");
+      });
     });
   });
 }
@@ -203,12 +378,12 @@ async function loadGeoJSON(url, type) {
           layer.bindTooltip(meta.title || id, { direction: "top", offset: [0, -6] });
           layer.on("click", (e) => {
             L.DomEvent.stopPropagation(e);
-            openStory(id);
+            openStory(id, 1);
           });
         } else if (type === "polygons") {
           layer.on("click", (e) => {
             L.DomEvent.stopPropagation(e);
-            openStory(id);
+            openStory(id, 1);
           });
         } else {
           layer.on("click", (e) => {
@@ -229,14 +404,14 @@ async function loadGeoJSON(url, type) {
 function getFeatureStyle(feature, type) {
   const id = (feature.properties?.identifier || "").trim();
   const meta = masterIndex[id] || { class: "default", important: false };
+  const override = activeFeatureOverrides[id];
 
   const isStoryAnchor = activeStoryId !== null && id === activeStoryId;
   const isRelated = highlightedIds.has(id);
   const isHighlighted = isStoryAnchor || isRelated;
 
-  // While reading a story, only the clicked feature and its related_ids keep their class colors
   const effectiveClass =
-    activeStoryId !== null && !isHighlighted ? "default" : meta.class;
+    activeStoryId !== null && !isHighlighted && !override ? "default" : meta.class;
   const base = CLASS_STYLES[effectiveClass] || CLASS_STYLES.default;
 
   if (type === "points") {
@@ -246,23 +421,27 @@ function getFeatureStyle(feature, type) {
         (base.radius || 6) +
         (useImportantSize ? 4 : 0) +
         (isRelated ? 3 : 0),
-      color: isHighlighted ? "#000000" : "#ffffff",
+      color: override?.color || (isHighlighted ? "#000000" : "#ffffff"),
       weight: isHighlighted || useImportantSize ? 3 : 1.5,
-      fillColor: base.fillColor || base.color,
-      fillOpacity: activeStoryId === null
-        ? (meta.important ? 0.95 : 0.7)
-        : (isHighlighted ? 0.95 : 0.35)
+      fillColor: override?.fillColor || base.fillColor || base.color,
+      fillOpacity:
+        override?.fillOpacity ??
+        (activeStoryId === null
+          ? (meta.important ? 0.95 : 0.7)
+          : (isHighlighted ? 0.95 : 0.35))
     };
   }
 
   return {
-    color: isRelated ? "#d94f30" : base.color,
+    color: override?.color || (isRelated ? "#d94f30" : base.color),
     weight: isRelated ? (base.weight || 2) + 3 : base.weight || 2,
     dashArray: isRelated ? null : base.dashArray || null,
-    fillColor: base.fillColor || base.color,
-    fillOpacity: activeStoryId === null
-      ? (base.fillOpacity ?? 0.15)
-      : (isHighlighted ? 0.35 : 0.06)
+    fillColor: override?.fillColor || base.fillColor || base.color,
+    fillOpacity:
+      override?.fillOpacity ??
+      (activeStoryId === null
+        ? (base.fillOpacity ?? 0.15)
+        : (isHighlighted ? 0.35 : 0.06))
   };
 }
 
@@ -306,10 +485,23 @@ function getFeatureLatLngById(identifier) {
 function renderRelatedLines() {
   relatedLinesGroup.clearLayers();
 
-  const strokeColor = currentTheme === "dark" ? "#ff7a59" : "#d94f30";
   const drawnPairs = new Set();
 
-  const drawEdge = (fromId, toId, isActiveEdge) => {
+  const getEdgeStyle = (strength, isActiveEdge) => {
+    const preset = CLASS_STYLES[strength] || CLASS_STYLES.link_regular;
+    const strokeColor =
+      currentTheme === "dark" ? (preset.darkColor || preset.color) : preset.color;
+    return {
+      pane: "relatedLinesPane",
+      color: strokeColor,
+      weight: isActiveEdge ? (preset.weight || 1.5) + 0.75 : (preset.weight || 1.5),
+      opacity: isActiveEdge ? (preset.activeOpacity ?? 0.9) : (preset.opacity ?? 0.5),
+      dashArray: isActiveEdge ? null : (preset.dashArray ?? null),
+      interactive: false
+    };
+  };
+
+  const drawEdge = (fromId, toId, strength, isActiveEdge) => {
     if (!fromId || !toId || fromId === toId) return;
     const key = [fromId, toId].sort().join("::");
     if (drawnPairs.has(key)) return;
@@ -319,51 +511,72 @@ function renderRelatedLines() {
     const b = getFeatureLatLngById(toId);
     if (!a || !b) return;
 
-    L.polyline([a, b], {
-      pane: "relatedLinesPane",
-      color: strokeColor,
-      weight: isActiveEdge ? 2 : 1.25,
-      opacity: isActiveEdge ? 0.9 : 0.35,
-      dashArray: isActiveEdge ? null : "4, 4",
-      interactive: false
-    }).addTo(relatedLinesGroup);
+    L.polyline([a, b], getEdgeStyle(strength, isActiveEdge)).addTo(relatedLinesGroup);
   };
 
-  // Initial / closed state: show the full graph from all CSVs
+  // Closed state: draw full master.csv link_regular / link_strong graph
   if (!activeStoryId) {
-    Object.entries(relatedGraph).forEach(([fromId, targets]) => {
-      targets.forEach((toId) => drawEdge(fromId, toId, false));
+    Object.entries(relatedGraph).forEach(([fromId, targetMap]) => {
+      targetMap.forEach((strength, toId) => drawEdge(fromId, toId, strength, false));
     });
     return;
   }
 
-  // Story open: only show polylines relevant to the clicked feature (and active step's related_ids)
-  const neighbors = relatedGraph[activeStoryId] || new Set();
-  const targets = highlightedIds.size ? highlightedIds : neighbors;
+  // Story open: hide the global graph, but draw lines for the current row's related_ids
+  if (!highlightedIds.size) return;
 
-  targets.forEach((toId) => {
-    if (neighbors.has(toId) || highlightedIds.has(toId)) {
-      drawEdge(activeStoryId, toId, true);
-    }
+  const neighborMap = relatedGraph[activeStoryId] || new Map();
+  highlightedIds.forEach((toId) => {
+    const strength = neighborMap.get(toId) || "link_regular";
+    drawEdge(activeStoryId, toId, strength, true);
   });
 }
 
 function cleanupStoryListeners() {
-  if (storyObserver) {
-    storyObserver.disconnect();
-    storyObserver = null;
+  if (storyScrollRaf !== null) {
+    cancelAnimationFrame(storyScrollRaf);
+    storyScrollRaf = null;
   }
   if (storyScrollContainer && storyScrollHandler) {
     storyScrollContainer.removeEventListener("scroll", storyScrollHandler);
   }
   storyScrollContainer = null;
   storyScrollHandler = null;
+  activeStepIndex = -1;
 }
 
 // ============================================================================
-// 5. STORY DRAWER & SCROLL-DRIVEN MAP UPDATES
+// 6. STORY DRAWER & SMOOTH SCROLL-DRIVEN MAP UPDATES
 // ============================================================================
-function openStory(identifier) {
+function findTopMostStepIndex(container, steps) {
+  if (!steps.length) return -1;
+
+  const containerRect = container.getBoundingClientRect();
+  const topEdge = containerRect.top;
+  const topThreshold = topEdge + STORY_TOP_THRESHOLD_PX;
+
+  let currentIndex = 0;
+
+  for (let i = 0; i < steps.length; i++) {
+    const rect = steps[i].getBoundingClientRect();
+
+    // If this section is completely above the viewport, move past it immediately
+    if (rect.bottom <= topEdge + 2) {
+      currentIndex = Math.min(steps.length - 1, i + 1);
+      continue;
+    }
+
+    if (rect.top <= topThreshold) {
+      currentIndex = i;
+    } else {
+      break;
+    }
+  }
+
+  return currentIndex;
+}
+
+function openStory(identifier, initialStepNumber = 1) {
   const meta = masterIndex[identifier] || { title: identifier, summary: "" };
   document.getElementById("story-title").textContent = (meta.title || "").trim() || identifier;
   document.getElementById("story-summary").textContent = meta.summary || "";
@@ -374,6 +587,7 @@ function openStory(identifier) {
 
   activeStoryId = identifier;
   highlightedIds.clear();
+  activeFeatureOverrides = {};
   refreshStyles();
   renderRelatedLines();
 
@@ -401,11 +615,11 @@ function openStory(identifier) {
       container.scrollTop = 0;
 
       if (!rows.length) {
-        container.innerHTML = "<p>No story entries found for this point.</p>";
+        container.innerHTML = "<p>Whoops, mình chưa kịp làm phần này rồi, quay lại sau ha!</p>";
         return;
       }
 
-      rows.forEach((row, idx) => {
+      const stepElements = rows.map((row, idx) => {
         const div = document.createElement("div");
         div.className = "story-step" + (idx === 0 ? " active" : "");
         div.dataset.index = idx;
@@ -423,47 +637,88 @@ function openStory(identifier) {
         }
         div.innerHTML = html;
         div.addEventListener("click", () => {
-          setActiveStep(div, row);
+          container.scrollTo({ top: Math.max(0, div.offsetTop - 14), behavior: "smooth" });
+          setActiveStep(div, row, idx, true);
         });
         container.appendChild(div);
+        return div;
       });
 
-      // Focus and activate the first row immediately
-      setActiveStep(container.firstElementChild, rows[0]);
+      const strongLinks = getStrongLinksForStory(identifier);
+      if (strongLinks.length) {
+        const navBox = document.createElement("div");
+        navBox.className = "story-next-links";
 
-      // Ignore initial intersection callbacks until the user actually scrolls
-      let userHasScrolled = false;
+        const heading = document.createElement("div");
+        heading.className = "story-next-label";
+        heading.textContent = "Tiếp theo";
+        navBox.appendChild(heading);
+
+        strongLinks.forEach((targetId) => {
+          const targetMeta = masterIndex[targetId];
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "story-next-link";
+          btn.textContent = (targetMeta?.title || targetId) + " →";
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const pt = getFeatureLatLngById(targetId);
+            if (pt) {
+              map.flyTo(pt, Math.max(map.getZoom(), 17), { duration: 0.9 });
+            }
+            openStory(targetId, 1);
+          });
+          navBox.appendChild(btn);
+        });
+
+        container.appendChild(navBox);
+      }
+
+      // Add bottom breathing room AFTER the next-links block so it can scroll cleanly to the top
+      const spacer = document.createElement("div");
+      spacer.style.height = "85vh";
+      spacer.setAttribute("aria-hidden", "true");
+      container.appendChild(spacer);
+
+      const targetIdx = Math.max(
+        0,
+        Math.min(rows.length - 1, (parseInt(initialStepNumber, 10) || 1) - 1)
+      );
+
+      // Jump directly to requested paragraph & update map
+      if (targetIdx > 0) {
+        setTimeout(() => {
+          container.scrollTop = Math.max(0, stepElements[targetIdx].offsetTop - 14);
+        }, 50);
+      }
+      setActiveStep(stepElements[targetIdx], rows[targetIdx], targetIdx, false);
+      updateAddressBar(identifier, targetIdx + 1, true);
+
+      // Smooth scroll listener modeled after StoryMap scrolling
+      const syncScroll = () => {
+        storyScrollRaf = null;
+        const idx = findTopMostStepIndex(container, stepElements);
+        if (idx !== -1 && idx !== activeStepIndex) {
+          setActiveStep(stepElements[idx], rows[idx], idx, true);
+        }
+      };
+
       storyScrollContainer = container;
       storyScrollHandler = () => {
-        if (container.scrollTop > 2) {
-          userHasScrolled = true;
+        if (storyScrollRaf === null) {
+          storyScrollRaf = requestAnimationFrame(syncScroll);
         }
       };
       container.addEventListener("scroll", storyScrollHandler, { passive: true });
-
-      storyObserver = new IntersectionObserver(
-        (entries) => {
-          if (!userHasScrolled) return;
-          const visible = entries
-            .filter((entry) => entry.isIntersecting)
-            .sort((a, b) => Number(a.target.dataset.index) - Number(b.target.dataset.index));
-          if (visible.length) {
-            const topEntry = visible[0];
-            const i = Number(topEntry.target.dataset.index);
-            setActiveStep(topEntry.target, rows[i]);
-          }
-        },
-        { root: container, threshold: 0.55 }
-      );
-      container.querySelectorAll(".story-step").forEach((el) => storyObserver.observe(el));
     },
     error: () => {
-      container.innerHTML = `<p>Phần này mình chưa kịp làm rồi, quay lại sau ha!</p>`;
+      container.innerHTML = `<p>Could not load <code>stories/${identifier}.csv</code>.</p>`;
     }
   });
 }
 
-function setActiveStep(el, row) {
+function setActiveStep(el, row, index = -1, syncUrl = true) {
+  activeStepIndex = index;
   document.querySelectorAll(".story-step").forEach((s) => s.classList.remove("active"));
   if (el) el.classList.add("active");
 
@@ -479,20 +734,19 @@ function setActiveStep(el, row) {
     map.flyTo([rawLat, rawLng], z, { duration: 1.0 });
   }
 
-  highlightedIds = new Set(
-    (row.related_ids || row.related || "")
-      .split(";")
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
+  highlightedIds = new Set(parseIdList(row.related_ids || row.related || ""));
+  activeFeatureOverrides = parseFeatureStyles(row.feature_styles || row.layer_overrides || "");
   refreshStyles();
   renderRelatedLines();
-
   updateGeorefLayer(row);
+
+  if (syncUrl && activeStoryId && index >= 0) {
+    updateAddressBar(activeStoryId, index + 1, true);
+  }
 }
 
 // ============================================================================
-// 6. SINGLE GEOREFERENCED XYZ TILE OVERLAY
+// 7. SINGLE GEOREFERENCED XYZ TILE OVERLAY
 // ============================================================================
 function ensureGeorefBadge() {
   if (georefBadgeEl) return georefBadgeEl;
@@ -528,6 +782,13 @@ function updateGeorefLayer(row = {}) {
   const badge = ensureGeorefBadge();
   const url = (row.georef_xyz || "").trim();
   const label = (row.georef_label || "").trim();
+  const rawOpacity = Number((row.georef_opacity ?? "").toString().trim());
+  const opacity =
+    row.georef_opacity !== undefined &&
+    String(row.georef_opacity).trim() !== "" &&
+    !Number.isNaN(rawOpacity)
+      ? Math.min(1, Math.max(0, rawOpacity))
+      : 1;
 
   if (!url) {
     badge.textContent = "";
@@ -540,7 +801,8 @@ function updateGeorefLayer(row = {}) {
     pane: "georefPane",
     maxZoom: 20,
     maxNativeZoom: GEOREF_MAX_NATIVE_ZOOM,
-    tms: GEOREF_TMS
+    tms: GEOREF_TMS,
+    opacity
   });
 
   georefLayer.on("tileerror", (err) => {
@@ -562,34 +824,11 @@ function updateGeorefLayer(row = {}) {
 }
 
 // ============================================================================
-// 7. FILTER UI & THEME TOGGLE
+// 8. FILTER UI & THEME TOGGLE
 // ============================================================================
 function buildFilterUI() {
-  const classBox = document.getElementById("class-filters");
-  classBox.innerHTML = "";
-  Array.from(activeClasses).sort().forEach((cls) => {
-    const label = document.createElement("label");
-    label.innerHTML = `<input type="checkbox" value="${cls}" checked /> ${cls}`;
-    label.querySelector("input").addEventListener("change", (e) => {
-      if (e.target.checked) activeClasses.add(cls);
-      else activeClasses.delete(cls);
-      applyFilters();
-    });
-    classBox.appendChild(label);
-  });
-
-  const featBox = document.getElementById("feature-filters");
-  featBox.innerHTML = "";
-  Object.values(masterIndex).forEach((meta) => {
-    const label = document.createElement("label");
-    label.innerHTML = `<input type="checkbox" value="${meta.identifier}" checked /> ${meta.title || meta.identifier}`;
-    label.querySelector("input").addEventListener("change", (e) => {
-      if (e.target.checked) hiddenFeatures.delete(meta.identifier);
-      else hiddenFeatures.add(meta.identifier);
-      applyFilters();
-    });
-    featBox.appendChild(label);
-  });
+  // Hidden for now: feature/class filtering is controlled per row via CSV feature_styles.
+  return;
 }
 
 function applyFilters() {
@@ -613,48 +852,64 @@ function closeStory() {
 
   drawer.classList.add("hidden");
   highlightedIds.clear();
+  activeFeatureOverrides = {};
   refreshStyles();
   renderRelatedLines();
   updateGeorefLayer({});
+  updateAddressBar(null, 1, true);
 }
 
 function setupUIEvents() {
   // Theme toggle
   const themeBtn = document.getElementById("theme-toggle");
-  themeBtn.addEventListener("click", () => {
-    if (currentTheme === "light") {
-      map.removeLayer(basemaps.light);
-      basemaps.dark.addTo(map);
-      currentTheme = "dark";
-      document.documentElement.setAttribute("data-theme", "dark");
-      themeBtn.textContent = "Light Mode";
-    } else {
-      map.removeLayer(basemaps.dark);
-      basemaps.light.addTo(map);
-      currentTheme = "light";
-      document.documentElement.setAttribute("data-theme", "light");
-      themeBtn.textContent = "Dark Mode";
-    }
-    renderRelatedLines();
-  });
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      if (currentTheme === "light") {
+        map.removeLayer(basemaps.light);
+        basemaps.dark.addTo(map);
+        currentTheme = "dark";
+        document.documentElement.setAttribute("data-theme", "dark");
+        themeBtn.textContent = "Light Mode";
+      } else {
+        map.removeLayer(basemaps.dark);
+        basemaps.light.addTo(map);
+        currentTheme = "light";
+        document.documentElement.setAttribute("data-theme", "light");
+        themeBtn.textContent = "Dark Mode";
+      }
+      renderRelatedLines();
+    });
+  }
 
   // Layer toggles
   document.querySelectorAll("[data-layer-toggle]").forEach((cb) => {
     cb.addEventListener("change", (e) => {
       const group = layerGroups[e.target.dataset.layerToggle];
+      if (!group) return;
       if (e.target.checked) group.addTo(map);
       else map.removeLayer(group);
     });
   });
 
-  // Panel open/close
-  document.getElementById("filter-toggle").addEventListener("click", () => {
-    document.getElementById("filter-panel").classList.toggle("hidden");
-  });
-  document.getElementById("filter-close").addEventListener("click", () => {
-    document.getElementById("filter-panel").classList.add("hidden");
-  });
-  document.getElementById("story-close").addEventListener("click", closeStory);
+  // Panel open/close (safe when filter markup is commented out in index.html)
+  const filterToggle = document.getElementById("filter-toggle");
+  const filterClose = document.getElementById("filter-close");
+  const filterPanel = document.getElementById("filter-panel");
+  if (filterToggle && filterPanel) {
+    filterToggle.addEventListener("click", () => {
+      filterPanel.classList.toggle("hidden");
+    });
+  }
+  if (filterClose && filterPanel) {
+    filterClose.addEventListener("click", () => {
+      filterPanel.classList.add("hidden");
+    });
+  }
+
+  const storyClose = document.getElementById("story-close");
+  if (storyClose) {
+    storyClose.addEventListener("click", closeStory);
+  }
 
   // Clicking empty space on the map dismisses the story drawer
   map.on("click", closeStory);
