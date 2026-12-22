@@ -48,16 +48,6 @@ html, body {
   display: none !important;
 }
 
-/* Top Floating Controls */
-#top-controls {
-  position: fixed;
-  top: 14px;
-  right: 14px;
-  z-index: 1000;
-  display: flex;
-  gap: 8px;
-}
-
 .ui-btn {
   background: var(--bg);
   color: var(--text);
@@ -247,6 +237,7 @@ html, body {
   max-width: 100%;
   height: auto;
   object-fit: contain;
+  cursor: zoom-in;
 }
 
 .story-figure figcaption {
@@ -370,4 +361,93 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+[data-story-side="right"] #story-drawer {
+  left: auto;
+  right: 0;
+  border-left: 1px solid var(--border);
+  border-right: none;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.14);
+}
+
+/* Default (STORY_DRAWER_SIDE = "left"): controls on the top-right */
+#top-controls {
+  position: fixed;
+  top: 11px;
+  right: 56px;
+  left: auto;
+  z-index: 1000;
+  display: flex;
+  gap: 8px;
+}
+
+@media (min-width: 641px) {
+  /* Drawer on the right -> zoom & theme controls on the top-left */
+  [data-story-side="right"] #top-controls {
+    left: 56px;
+    right: auto;
+  }
+
+  [data-story-side="right"] #story-drawer {
+    left: auto;
+    right: 0;
+    border-left: 1px solid var(--border);
+    border-right: none;
+    box-shadow: -4px 0 20px rgba(0, 0, 0, 0.14);
+  }
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.lightbox-inner {
+  margin: 0;
+  max-width: min(92vw, 1200px);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.lightbox-inner img {
+  max-width: 100%;
+  max-height: 80vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+
+#lightbox-caption {
+  color: #f2f2f2;
+  font-size: 13px;
+  text-align: center;
+  max-width: 72ch;
+}
+
+.lightbox-close {
+  position: fixed;
+  top: 16px;
+  right: 20px;
+  background: rgba(24, 24, 26, 0.85);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  width: 40px;
+  height: 40px;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
 }

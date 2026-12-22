@@ -8,6 +8,8 @@ const CLASS_STYLES = {
   huyenthienhacde: { fillColor: "#0097a7", weight: 2, fillOpacity: 0.3 },
   other:       { color: "#555555", fillColor: "#555555", weight: 2, fillOpacity: 1 },
   default:     { color: "#666666", fillColor: "#666666", weight: 2, radius: 8, fillOpacity: 1 },
+  khuvucthoHTHD:   { color: "#646464", darkColor: "#d6d6d6", weight: 2},
+  khuvucthoBCDV:   { color: "#a05c18", darkColor: "hsl(30, 58%, 63%)", weight: 2},
 
   // Custom styles for master.csv link_regular and link_strong connectors
   link_regular: {
@@ -25,6 +27,22 @@ const CLASS_STYLES = {
     opacity: 0.8,
     dashArray: null,
     activeOpacity: 0.95
+  },
+  story1: {
+    color: "#b45309",
+    darkColor: "#fbbf24",
+    weight: 3,
+    opacity: 1,
+    dashArray: null,
+    activeOpacity: 1
+  },
+  story2: {
+    color: "#0f766e",
+    darkColor: "#5eead4",
+    weight: 3,
+    opacity: 1,
+    dashArray: "6, 4",
+    activeOpacity: 0.95
   }
 };
 
@@ -33,6 +51,7 @@ const GEOREF_TMS = false;
 const GEOREF_MAX_NATIVE_ZOOM = 20;
 const STORY_TOP_THRESHOLD_PX = 28;
 const STORY_BOTTOM_SPACER_PX = Math.max(400, Math.round(window.innerHeight * 0.75));
+const STORY_DRAWER_SIDE = "right"; // "left" | "right" (desktop/laptop)
 
 // ============================================================================
 // 2. INITIALIZE MAP & BASEMAPS (Carto Positron / Dark Matter - No Labels)
@@ -64,8 +83,9 @@ const basemaps = {
   )
 };
 
-let currentTheme = "light";
-basemaps.light.addTo(map);
+let currentTheme = "dark";
+document.documentElement.setAttribute("data-theme", "dark");
+basemaps.dark.addTo(map);
 
 // Custom panes so georeferenced tiles & vector layers keep a strict draw order
 map.createPane("georefPane").style.zIndex = 250;
@@ -77,6 +97,8 @@ map.createPane("pointsPane").style.zIndex = 430;
 // ============================================================================
 // 3. STATE
 // ============================================================================
+let activeStrongTargets = new Set();
+const incomingStrongLinks = {};  // targetId -> Array<{ sourceId, linkClass }>
 let relatedLinesGroup = L.layerGroup().addTo(map);
 const relatedGraph = {};         // identifier -> Map(targetId -> "link_strong" | "link_regular")
 let activeStoryId = null;
@@ -198,6 +220,11 @@ async function applyRouteFromUrl() {
 // 5. LOAD DATA (master.csv + link_regular/link_strong graph + GeoJSON files)
 // ============================================================================
 async function init() {
+  const drawerSide =
+    String(STORY_DRAWER_SIDE || "left").trim().toLowerCase() === "right"
+      ? "right"
+      : "left";
+  document.documentElement.setAttribute("data-story-side", drawerSide);
   await loadMasterCSV();
   await buildRelatedGraph();
   await Promise.all([
@@ -206,15 +233,28 @@ async function init() {
     loadGeoJSON("data/points.geojson", "points")
   ]);
   enforceEntityDrawOrder();
+  applyFilters();
   renderRelatedLines();
   buildFilterUI();
   setupUIEvents();
+  applyStoryDrawerSide();
 
   // Open deep-linked feature & paragraph if present in URL
   applyRouteFromUrl();
 
   window.addEventListener("hashchange", applyRouteFromUrl);
   window.addEventListener("popstate", applyRouteFromUrl);
+}
+
+function applyStoryDrawerSide(side = STORY_DRAWER_SIDE) {
+  const normalized =
+    String(side || "left").trim().toLowerCase() === "right" ? "right" : "left";
+  document.documentElement.dataset.storySide = normalized;
+
+  if (map && map.zoomControl) {
+    map.zoomControl.setPosition(normalized === "right" ? "topleft" : "topright");
+  }
+  return normalized;
 }
 
 function loadMasterCSV() {
@@ -238,9 +278,18 @@ function loadMasterCSV() {
             title: (row.title || "").trim(),
             important: String(row.important).toLowerCase() === "true",
             class: (row.class || "default").trim(),
+            visible_default:
+              row.visible_default === "" || row.visible_default == null
+                ? true
+                : String(row.visible_default).toLowerCase() !== "false",
+            story_show: (row.story_show || "").trim(),
+            story_hide: (row.story_hide || "").trim(),
             link_regular: (row.link_regular || "").trim(),
             link_strong: (row.link_strong || "").trim()
           };
+          if (!masterIndex[id].visible_default) {
+            hiddenFeatures.add(id);
+          }
           activeClasses.add(masterIndex[id].class);
         });
         resolve();
@@ -257,8 +306,7 @@ function addGraphEdge(fromId, toId, strength = "link_regular") {
 
   if (!relatedGraph[a]) relatedGraph[a] = new Map();
   const prev = relatedGraph[a].get(b);
-  // Upgrade to link_strong if either side marks it strong
-  if (prev === "link_strong") return;
+  if (prev && prev !== "link_regular" && strength === "link_regular") return;
   relatedGraph[a].set(b, strength);
 }
 
@@ -269,10 +317,27 @@ function parseIdList(value) {
     .filter(Boolean);
 }
 
+function parseLinkStrongEntries(value) {
+  return (value || "")
+    .split(/[;,]/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [rawId, rawClass] = entry.split(":").map((s) => (s || "").trim());
+      return {
+        targetId: rawId,
+        linkClass: rawClass || "link_strong"
+      };
+    })
+    .filter((item) => item.targetId);
+}
+
 function getStrongLinksForStory(identifier) {
   const meta = masterIndex[identifier];
   if (!meta) return [];
-  return parseIdList(meta.link_strong).filter((id) => id !== identifier);
+  return parseLinkStrongEntries(meta.link_strong).filter(
+    (item) => item.targetId !== identifier
+  );
 }
 
 function parseFeatureStyles(value) {
@@ -282,16 +347,22 @@ function parseFeatureStyles(value) {
     .map((entry) => entry.trim())
     .filter(Boolean)
     .forEach((entry) => {
-      const [rawId, rawFill, rawOpacity, rawStroke] = entry.split(":").map((s) => (s || "").trim());
+      const [rawId, rawColor, rawOpacity, rawWeight] = entry
+        .split(":")
+        .map((s) => (s || "").trim());
       if (!rawId) return;
 
       const parsedOpacity = Number(rawOpacity);
       const hasOpacity = rawOpacity !== "" && !Number.isNaN(parsedOpacity);
 
+      const parsedWeight = Number(rawWeight);
+      const hasWeight = rawWeight !== "" && !Number.isNaN(parsedWeight) && parsedWeight > 0;
+
       map[rawId] = {
-        fillColor: rawFill || undefined,
-        color: rawStroke || rawFill || undefined,
-        fillOpacity: hasOpacity ? Math.min(1, Math.max(0, parsedOpacity)) : undefined
+        fillColor: rawColor || undefined,
+        color: rawColor || undefined,
+        fillOpacity: hasOpacity ? Math.min(1, Math.max(0, parsedOpacity)) : undefined,
+        weight: hasWeight ? Math.min(20, Math.max(0.5, parsedWeight)) : undefined
       };
     });
   return map;
@@ -320,6 +391,7 @@ function loadStoryCSV(identifier) {
 
 async function buildRelatedGraph() {
   Object.keys(relatedGraph).forEach((k) => delete relatedGraph[k]);
+  Object.keys(incomingStrongLinks).forEach((k) => delete incomingStrongLinks[k]);
 
   // 1) Edges declared in master.csv (link_regular & link_strong)
   Object.values(masterIndex).forEach((meta) => {
@@ -330,9 +402,13 @@ async function buildRelatedGraph() {
       addGraphEdge(targetId, sourceId, "link_regular");
     });
 
-    parseIdList(meta.link_strong).forEach((targetId) => {
-      addGraphEdge(sourceId, targetId, "link_strong");
-      addGraphEdge(targetId, sourceId, "link_strong");
+    parseLinkStrongEntries(meta.link_strong).forEach(({ targetId, linkClass }) => {
+      if (!incomingStrongLinks[targetId]) incomingStrongLinks[targetId] = [];
+      if (!incomingStrongLinks[targetId].some((e) => e.sourceId === sourceId && e.linkClass === linkClass)) {
+        incomingStrongLinks[targetId].push({ sourceId, linkClass });
+      }
+      addGraphEdge(sourceId, targetId, linkClass);
+      addGraphEdge(targetId, sourceId, linkClass);
     });
   });
 
@@ -407,8 +483,9 @@ function getFeatureStyle(feature, type) {
   const override = activeFeatureOverrides[id];
 
   const isStoryAnchor = activeStoryId !== null && id === activeStoryId;
+  const isStrongTarget = activeStoryId !== null && activeStrongTargets.has(id);
   const isRelated = highlightedIds.has(id);
-  const isHighlighted = isStoryAnchor || isRelated;
+  const isHighlighted = isStoryAnchor || isStrongTarget || isRelated;
 
   const effectiveClass =
     activeStoryId !== null && !isHighlighted && !override ? "default" : meta.class;
@@ -422,7 +499,7 @@ function getFeatureStyle(feature, type) {
         (useImportantSize ? 4 : 0) +
         (isRelated ? 3 : 0),
       color: override?.color || (isHighlighted ? "#000000" : "#ffffff"),
-      weight: isHighlighted || useImportantSize ? 3 : 1.5,
+      weight: override?.weight ?? (isHighlighted || useImportantSize ? 3 : 1.5),
       fillColor: override?.fillColor || base.fillColor || base.color,
       fillOpacity:
         override?.fillOpacity ??
@@ -434,7 +511,7 @@ function getFeatureStyle(feature, type) {
 
   return {
     color: override?.color || (isRelated ? "#d94f30" : base.color),
-    weight: isRelated ? (base.weight || 2) + 3 : base.weight || 2,
+    weight: override?.weight ?? (isRelated ? (base.weight || 2) + 3 : base.weight || 2),
     dashArray: isRelated ? null : base.dashArray || null,
     fillColor: override?.fillColor || base.fillColor || base.color,
     fillOpacity:
@@ -515,6 +592,7 @@ function renderRelatedLines() {
   };
 
   // Closed state: draw full master.csv link_regular / link_strong graph
+  // Closed state: draw full master.csv link_regular / link_strong graph
   if (!activeStoryId) {
     Object.entries(relatedGraph).forEach(([fromId, targetMap]) => {
       targetMap.forEach((strength, toId) => drawEdge(fromId, toId, strength, false));
@@ -522,10 +600,26 @@ function renderRelatedLines() {
     return;
   }
 
+  // Story open: hide the global graph, draw strong links + current paragraph's related_ids
+  const neighborMap = relatedGraph[activeStoryId] || new Map();
+
+  activeStrongTargets.forEach((toId) => {
+    const strength = neighborMap.get(toId) || "link_strong";
+    drawEdge(activeStoryId, toId, strength, true);
+  });
+
+  (incomingStrongLinks[activeStoryId] || []).forEach(({ sourceId, linkClass }) => {
+    drawEdge(sourceId, activeStoryId, linkClass || "link_strong", true);
+  });
+
+  highlightedIds.forEach((toId) => {
+    const strength = neighborMap.get(toId) || "link_regular";
+    drawEdge(activeStoryId, toId, strength, true);
+  });
+
   // Story open: hide the global graph, but draw lines for the current row's related_ids
   if (!highlightedIds.size) return;
 
-  const neighborMap = relatedGraph[activeStoryId] || new Map();
   highlightedIds.forEach((toId) => {
     const strength = neighborMap.get(toId) || "link_regular";
     drawEdge(activeStoryId, toId, strength, true);
@@ -548,6 +642,30 @@ function cleanupStoryListeners() {
 // ============================================================================
 // 6. STORY DRAWER & SMOOTH SCROLL-DRIVEN MAP UPDATES
 // ============================================================================
+
+function openImageLightbox(src, alt = "", captionText = "") {
+  const lightbox = document.getElementById("image-lightbox");
+  const img = document.getElementById("lightbox-img");
+  const caption = document.getElementById("lightbox-caption");
+  if (!lightbox || !img) return;
+
+  img.src = src;
+  img.alt = alt;
+  if (caption) {
+    caption.textContent = captionText;
+    caption.classList.toggle("hidden", !captionText);
+  }
+  lightbox.classList.remove("hidden");
+}
+
+function closeImageLightbox() {
+  const lightbox = document.getElementById("image-lightbox");
+  const img = document.getElementById("lightbox-img");
+  if (!lightbox || lightbox.classList.contains("hidden")) return;
+  lightbox.classList.add("hidden");
+  if (img) img.src = "";
+}
+
 function findTopMostStepIndex(container, steps) {
   if (!steps.length) return -1;
 
@@ -580,12 +698,15 @@ function openStory(identifier, initialStepNumber = 1) {
   const meta = masterIndex[identifier] || { title: identifier, summary: "" };
   document.getElementById("story-title").textContent = (meta.title || "").trim() || identifier;
   document.getElementById("story-summary").textContent = meta.summary || "";
+  const strongEntries = getStrongLinksForStory(identifier);
+  activeStrongTargets = new Set(strongEntries.map((x) => x.targetId));
 
   const drawer = document.getElementById("story-drawer");
   const container = document.getElementById("story-content");
   cleanupStoryListeners();
 
   activeStoryId = identifier;
+  applyStoryVisibility({ storyId: identifier });
   highlightedIds.clear();
   activeFeatureOverrides = {};
   refreshStyles();
@@ -620,29 +741,51 @@ function openStory(identifier, initialStepNumber = 1) {
       }
 
       const stepElements = rows.map((row, idx) => {
-        const div = document.createElement("div");
-        div.className = "story-step" + (idx === 0 ? " active" : "");
-        div.dataset.index = idx;
+  const div = document.createElement("div");
+  div.className = "story-step" + (idx === 0 ? " active" : "");
+  div.dataset.index = idx;
 
-        const essayText = row.essay || "";
-        const hasHtmlTags = /<\/?[a-z][\s\S]*>/i.test(essayText);
-        let html = hasHtmlTags ? essayText : `<p>${essayText}</p>`;
+  const essayText = row.essay || "";
+  const hasHtmlTags = /<\/?[a-z][\s\S]*>/i.test(essayText);
+  let html = hasHtmlTags ? essayText : `<p>${essayText}</p>`;
 
-        if (row.image) {
-          html += `
-            <figure class="story-figure">
-              <img src="media/${row.image}" alt="" />
-              ${row.image_credit ? `<figcaption>${row.image_credit}</figcaption>` : ""}
-            </figure>`;
-        }
-        div.innerHTML = html;
-        div.addEventListener("click", () => {
-          container.scrollTo({ top: Math.max(0, div.offsetTop - 14), behavior: "smooth" });
-          setActiveStep(div, row, idx, true);
-        });
-        container.appendChild(div);
-        return div;
-      });
+  if (row.image) {
+    const cleanImg = row.image.replace(/^(\.\/|\.\.\/)?media\//i, "").trim();
+    const imgCreditHtml = row.image_credit
+      ? `<figcaption class="story-image-credit">Chú thích ảnh: ${row.image_credit}</figcaption>`
+      : "";
+    const georefCreditHtml = row.georef_label
+      ? `<figcaption class="story-georef-credit">Chú thích bản đồ: ${row.georef_label}</figcaption>`
+      : "";
+
+    html += `
+      <figure class="story-figure">
+        <img src="media/${cleanImg}" alt="" />
+        ${imgCreditHtml}
+        ${georefCreditHtml}
+      </figure>`;
+  }
+  div.innerHTML = html;
+
+  const imgEl = div.querySelector(".story-figure img");
+if (imgEl) {
+  imgEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const captions = Array.from(div.querySelectorAll(".story-figure figcaption"))
+      .map((el) => el.textContent.trim())
+      .filter(Boolean)
+      .join(" — ");
+    openImageLightbox(imgEl.currentSrc || imgEl.src, imgEl.alt || "", captions);
+  });
+}
+
+  div.addEventListener("click", () => {
+    container.scrollTo({ top: Math.max(0, div.offsetTop - 14), behavior: "smooth" });
+    setActiveStep(div, row, idx, true);
+  });
+  container.appendChild(div);
+  return div;
+});
 
       const strongLinks = getStrongLinksForStory(identifier);
       if (strongLinks.length) {
@@ -654,22 +797,23 @@ function openStory(identifier, initialStepNumber = 1) {
         heading.textContent = "Tiếp theo";
         navBox.appendChild(heading);
 
-        strongLinks.forEach((targetId) => {
-          const targetMeta = masterIndex[targetId];
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "story-next-link";
-          btn.textContent = (targetMeta?.title || targetId) + " →";
-          btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            const pt = getFeatureLatLngById(targetId);
-            if (pt) {
-              map.flyTo(pt, Math.max(map.getZoom(), 17), { duration: 0.9 });
-            }
-            openStory(targetId, 1);
-          });
-          navBox.appendChild(btn);
+        strongLinks.forEach(({ targetId, linkClass }) => {
+        const targetMeta = masterIndex[targetId];
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "story-next-link";
+        if (linkClass) btn.dataset.linkClass = linkClass;
+        btn.textContent = (targetMeta?.title || targetId) + " →";
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const pt = getFeatureLatLngById(targetId);
+          if (pt) {
+            map.flyTo(pt, Math.max(map.getZoom(), 17), { duration: 0.9 });
+          }
+          openStory(targetId, 1);
         });
+        navBox.appendChild(btn);
+      });
 
         container.appendChild(navBox);
       }
@@ -722,8 +866,14 @@ function setActiveStep(el, row, index = -1, syncUrl = true) {
   document.querySelectorAll(".story-step").forEach((s) => s.classList.remove("active"));
   if (el) el.classList.add("active");
 
-  const rawLat = row.lat === "" || row.lat == null ? NaN : Number(row.lat);
-  const rawLng = row.lng === "" || row.lng == null ? NaN : Number(row.lng);
+  const parseCoord = (val) => {
+  if (val === "" || val == null) return NaN;
+  const normalized = String(val).trim().replace(",", ".");
+  return Number(normalized);
+  };
+
+  const rawLat = parseCoord(row.lat);
+  const rawLng = parseCoord(row.lng);
 
   const validLat = !Number.isNaN(rawLat) && Math.abs(rawLat) <= 90;
   const validLng = !Number.isNaN(rawLng) && Math.abs(rawLng) <= 180;
@@ -736,6 +886,7 @@ function setActiveStep(el, row, index = -1, syncUrl = true) {
 
   highlightedIds = new Set(parseIdList(row.related_ids || row.related || ""));
   activeFeatureOverrides = parseFeatureStyles(row.feature_styles || row.layer_overrides || "");
+  applyStoryVisibility({ storyId: activeStoryId, row });
   refreshStyles();
   renderRelatedLines();
   updateGeorefLayer(row);
@@ -831,6 +982,37 @@ function buildFilterUI() {
   return;
 }
 
+function applyStoryVisibility({ storyId = null, row = {} } = {}) {
+  hiddenFeatures.clear();
+
+  // 1. Master map defaults
+  Object.values(masterIndex).forEach((meta) => {
+    if (meta.visible_default === false) {
+      hiddenFeatures.add(meta.identifier);
+    }
+  });
+
+  // 2. Story-level overrides from master.csv
+  if (storyId && masterIndex[storyId]) {
+    parseIdList(masterIndex[storyId].story_hide).forEach((id) => hiddenFeatures.add(id));
+    parseIdList(masterIndex[storyId].story_show).forEach((id) => hiddenFeatures.delete(id));
+  }
+
+  // 3. Paragraph/step-level overrides from stories/<id>.csv
+  const onlyList = parseIdList(row.only_features || "");
+  if (onlyList.length) {
+    const allowed = new Set([...onlyList, storyId].filter(Boolean));
+    Object.keys(masterIndex).forEach((id) => {
+      if (!allowed.has(id)) hiddenFeatures.add(id);
+    });
+  } else {
+    parseIdList(row.step_hide || row.hide_features || "").forEach((id) => hiddenFeatures.add(id));
+    parseIdList(row.step_show || row.show_features || "").forEach((id) => hiddenFeatures.delete(id));
+  }
+
+  applyFilters();
+}
+
 function applyFilters() {
   ["points", "lines", "polygons"].forEach((type) => {
     featureLayers[type].forEach((layer) => {
@@ -852,7 +1034,9 @@ function closeStory() {
 
   drawer.classList.add("hidden");
   highlightedIds.clear();
+  activeStrongTargets.clear();
   activeFeatureOverrides = {};
+  applyStoryVisibility();
   refreshStyles();
   renderRelatedLines();
   updateGeorefLayer({});
@@ -860,6 +1044,24 @@ function closeStory() {
 }
 
 function setupUIEvents() {
+  const lightbox = document.getElementById("image-lightbox");
+  const lightboxClose = document.getElementById("lightbox-close");
+  if (lightbox) {
+    lightbox.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.target === lightbox) closeImageLightbox();
+    });
+  }
+  if (lightboxClose) {
+    lightboxClose.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeImageLightbox();
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeImageLightbox();
+  });
+
   // Theme toggle
   const themeBtn = document.getElementById("theme-toggle");
   if (themeBtn) {
@@ -916,3 +1118,8 @@ function setupUIEvents() {
 }
 
 init();
+console.log("lines count:", featureLayers.lines.length);
+if (featureLayers.lines[0]) {
+  console.log("first line bounds:", featureLayers.lines[0].getBounds());
+  map.fitBounds(featureLayers.lines[0].getBounds(), { padding: [40, 40] });
+}
