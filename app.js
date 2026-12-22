@@ -749,22 +749,24 @@ function openStory(identifier, initialStepNumber = 1) {
   const hasHtmlTags = /<\/?[a-z][\s\S]*>/i.test(essayText);
   let html = hasHtmlTags ? essayText : `<p>${essayText}</p>`;
 
+  const georefCreditHtml = row.georef_label
+  ? `<span class="story-georef-credit">Chú thích bản đồ: ${row.georef_label}</span>`
+  : "";
+
   if (row.image) {
     const cleanImg = row.image.replace(/^(\.\/|\.\.\/)?media\//i, "").trim();
     const imgCreditHtml = row.image_credit
       ? `<figcaption class="story-image-credit">Chú thích ảnh: ${row.image_credit}</figcaption>`
-      : "";
-    const georefCreditHtml = row.georef_label
-      ? `<figcaption class="story-georef-credit">Chú thích bản đồ: ${row.georef_label}</figcaption>`
       : "";
 
     html += `
       <figure class="story-figure">
         <img src="media/${cleanImg}" alt="" />
         ${imgCreditHtml}
-        ${georefCreditHtml}
       </figure>`;
   }
+
+  html += georefCreditHtml;
   div.innerHTML = html;
 
   const imgEl = div.querySelector(".story-figure img");

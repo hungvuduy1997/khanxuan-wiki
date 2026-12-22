@@ -451,3 +451,12 @@ html, body {
   line-height: 1;
   cursor: pointer;
 }
+
+.story-image-credit,
+.story-georef-credit {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  opacity: 0.78;
+}
